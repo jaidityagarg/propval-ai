@@ -305,7 +305,11 @@ with tab_batch:
                 "collateral_lakh": "Collateral (₹ L)", "max_loan_lakh": "Max loan (₹ L)", "ltv_pct": "LTV %",
                 "change_since_sanction_pct": "Change since sanction %", "flags": "Flags", "problem": "Problem"})
             show = show.drop(columns=["project"], errors="ignore")
-            st.dataframe(show, hide_index=True, width="stretch")
+            first = [c for c in ["Loan", "Suburb", "Building used", "Value (₹ L)", "Light", "Flags", "Next step"] if c in show]
+            show = show[first + [c for c in show.columns if c not in first]]
+            st.dataframe(show, hide_index=True, width="stretch",
+                         column_config={"Flags": st.column_config.TextColumn(width="large"),
+                                        "Building used": st.column_config.TextColumn(width="medium")})
             st.download_button("⬇ Download results (CSV)", res.to_csv(index=False).encode(),
                                file_name=f"propval_batch_{dt.date.today():%Y%m%d}.csv", mime="text/csv", type="primary")
             st.caption(f"Model version {meta.get('model_version', '')}, valued {dt.datetime.now():%d %b %Y %H:%M}. "
