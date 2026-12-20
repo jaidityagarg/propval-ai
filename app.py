@@ -16,8 +16,10 @@ import engine as _engine
 importlib.reload(_engine)
 from engine import ROOT, ValuationEngine, inr, load_regions, market_check  # noqa: E402
 import report as _report  # noqa: E402
+import batch as _batch  # noqa: E402
 
 importlib.reload(_report)
+importlib.reload(_batch)
 
 st.set_page_config(page_title="PropVal AI – Digital Property Valuation", page_icon=str(ROOT / "assets" / "icon.png"),
                    layout="wide")
@@ -97,7 +99,8 @@ st.image(str(ROOT / "assets" / "logo.png"), width=360)
 st.caption("AI-powered digital property valuation for home loans · Prototype for the Hero Housing Fintech "
            "Challenge, Problem Statement 1")
 
-tab_value, tab_acc, tab_how = st.tabs(["Value a property", "How accurate is it?", "How it works"])
+tab_value, tab_batch, tab_acc, tab_how = st.tabs(["Value a property", "Batch and loan book", "How accurate is it?",
+                                                  "How it works"])
 
 # ------------------------------------------------------------------ VALUE
 with tab_value:
@@ -257,10 +260,61 @@ with tab_value:
             st.download_button("⬇ Download valuation report (PDF)", pdf, file_name=f"PropVal_{ref}.pdf",
                                mime="application/pdf", type="primary")
 
+
+# ------------------------------------------------------------------ BATCH
+with tab_batch:
+    st.subheader("Value many loans at once")
+    st.write("Upload a CSV of new applications, or a lender's whole loan book. PropVal AI values every property, "
+             "routes each one by its traffic light, checks the RBI loan-to-value cap, flags valuer figures above the "
+             "range, and, for a loan book, flags homes whose value has fallen 10% or more since the loan was sanctioned.")
+    sample = (ROOT / "data" / "sample_loans.csv").read_bytes()
+    c1, c2 = st.columns(2)
+    c1.download_button("⬇ Download the CSV template (12 sample loans)", sample, file_name="propval_sample_loans.csv",
+                       mime="text/csv")
+    with c2.expander("Columns in the file"):
+        st.table(pd.DataFrame(_batch.COLUMNS.items(), columns=["Column", "What to put"]))
+    up = st.file_uploader("Upload your CSV", type="csv")
+    use_sample = st.button("Or run the 12 sample loans", width="content")
+    st.caption("Sample: real buildings from our 99acres test; the loan amounts, valuer figures and sanction values are "
+               "made up to show each check.")
+    if up is not None or use_sample or "batch_result" in st.session_state:
+        if up is not None or use_sample:
+            src = pd.read_csv(up) if up is not None else pd.read_csv(ROOT / "data" / "sample_loans.csv")
+            bar = st.progress(0.0, text="Valuing…")
+            try:
+                res = _batch.value_batch(src, eng, progress=lambda i, n: bar.progress(i / n, text=f"Valuing {i + 1} of {n}…"))
+                st.session_state.batch_result = res
+            except ValueError as e:
+                st.error(str(e))
+            bar.empty()
+        res = st.session_state.get("batch_result")
+        if res is not None:
+            s = _batch.summary(res)
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("Properties valued", f"{s['valued']} of {s['rows']}")
+            m2.metric("🟢 No site visit", s["green"])
+            m3.metric("🟠 One site visit", s["amber"])
+            m4.metric("🔴 Full valuation", s["red"])
+            m5, m6, m7 = st.columns(3)
+            m5.metric("Loans above the RBI LTV cap", s["ltv_breaches"])
+            m6.metric("Valuer figures above range", s["valuer_flags"])
+            m7.metric("Values down 10%+ since sanction", s["value_falls"])
+            show = res.rename(columns={
+                "loan_id": "Loan", "region": "Suburb", "matched_building": "Building used", "value_lakh": "Value (₹ L)",
+                "low_lakh": "Low (₹ L)", "high_lakh": "High (₹ L)", "light": "Light", "next_step": "Next step",
+                "collateral_lakh": "Collateral (₹ L)", "max_loan_lakh": "Max loan (₹ L)", "ltv_pct": "LTV %",
+                "change_since_sanction_pct": "Change since sanction %", "flags": "Flags", "problem": "Problem"})
+            show = show.drop(columns=["project"], errors="ignore")
+            st.dataframe(show, hide_index=True, width="stretch")
+            st.download_button("⬇ Download results (CSV)", res.to_csv(index=False).encode(),
+                               file_name=f"propval_batch_{dt.date.today():%Y%m%d}.csv", mime="text/csv", type="primary")
+            st.caption(f"Model version {meta.get('model_version', '')}, valued {dt.datetime.now():%d %b %Y %H:%M}. "
+                       "Run the same file every quarter to revalue the loan book.")
+
 # ------------------------------------------------------------------ ACCURACY
 with tab_acc:
     st.markdown((ROOT / "reports" / "accuracy.md").read_text())
-    for extra in ["external_test.md", "validation_99acres.md"]:
+    for extra in ["external_test.md", "validation_99acres.md", "growth.md"]:
         p = ROOT / "reports" / extra
         if p.exists():
             st.divider()
@@ -286,13 +340,18 @@ with tab_how:
 6. **Lending**: collateral value = the lowest of the AVM lower bound, agreement value and valuer figure. The maximum
    loan follows RBI loan-to-value caps (90% up to ₹30 L, 80% up to ₹75 L, 75% above). Valuer figures outside the AVM
    range are flagged. RBI rules on how many valuation reports are needed (≥ ₹50 L: two) are shown for every loan.
+7. **Batch and loan book**: the same engine values a whole CSV of applications or existing loans in one go, and
+   flags LTV breaches, high valuer figures and homes whose value has fallen since sanction.
 
-**Price update**: {meta.get('time_adjustment_note', '')}. Source: RBI press release, 29 May 2026.
+**Price update**: {meta.get('time_adjustment_note', '')}. Source: RBI press release, 29 May 2026. The suburb trend
+comes from {sum(meta.get('region_growth_pairs', {}).values()):,} repeat listings (the same building and BHK in both
+datasets), a simple repeat-sales index; see the accuracy tab.
 
 **Market check**: for 20 locations the app also shows the January–June 2026 price range from Knight Frank's
 India Real Estate report, as an independent sense check.
 
-**Limitations**: listing (asking) prices from about 2022–2024, updated with a single all-India index (city-level indices for Mumbai and Thane are on RBI's DBIE portal and would be more precise), not registered sale prices;
+**Limitations**: listing (asking) prices from about 2022–2024, updated with the all-India index and each suburb's
+trend from repeat listings (registered sale prices would measure trends more precisely), not registered sale prices;
 Mumbai region only. The production roadmap replaces listings with registered transaction data (IGR) and the
 lender's own valuation reports, adds satellite and infrastructure features, and extends city by city.
 """)

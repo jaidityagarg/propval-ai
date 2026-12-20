@@ -1,0 +1,13 @@
+loan_id,region,project,bhk,area,area_type,status,age,loan_lakh,agreement_lakh,valuer_lakh,value_at_sanction_lakh
+HL-1001,Mira Road East,Nandkumar Janki Legacy,1,695,Super built-up,Ready to move,Resale,55,,,
+HL-1002,Powai,K Raheja Vistas,2,980,Carpet,Ready to move,Resale,195,330,425,
+HL-1003,Andheri East,Mahindra Alcove,1,453,Carpet,Ready to move,New,90,154,,
+HL-1004,Panvel,Embassy Park,2,887,Carpet,Ready to move,New,55,,,115
+HL-1005,Vasai,Sunteck Beach Residences,2,695,Carpet,Ready to move,New,55,,,96
+HL-1006,Kandivali West,Transindia Meridian,2,700,Carpet,Under Construction,New,95,,,
+HL-1007,Chembur,Chandak Highscape City,2,661,Carpet,Under Construction,New,150,,,255
+HL-1008,Matunga,Lodha Divino,3,1331,Carpet,Under Construction,New,480,,,
+HL-1009,Andheri West,Kalpataru Vian,4,2688,Carpet,Under Construction,New,700,,,
+HL-1010,Thane West,,2,950,Super built-up,Ready to move,Resale,65,,,118
+HL-1011,Kharghar,,2,1050,Super built-up,Ready to move,Resale,65,,,
+HL-1012,Malad East,Linkbay Residences,2,849,Carpet,Under Construction,New,105,,,

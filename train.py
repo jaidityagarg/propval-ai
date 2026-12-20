@@ -13,7 +13,7 @@ import pandas as pd
 from sklearn.model_selection import GroupKFold
 
 from engine import ARTIFACTS, CATEGORICAL, DATA, FEATURES, ROOT, add_features, clean, set_categories
-from source2 import RAW2, clean_source2, combine
+from source2 import RAW2, clean_source2, combine, region_growth
 
 RAW = DATA / "Mumbai_House_Prices.csv"
 SEED = 42
@@ -26,8 +26,9 @@ SCALE_PARAMS = dict(objective="regression_l1", learning_rate=0.05, num_leaves=31
 MIN_PROJECT_COMPS = 3
 GREEN_MAX, AMBER_MAX = 0.15, 0.25  # 80%-range half-width limits for each light (a lender policy setting)
 TIME_ADJUSTMENT = 1.159  # RBI All-India House Price Index: 100 (2022-23 base) -> 115.9 (Q4 2025-26)
-MODEL_VERSION = "2.0"
-TIME_ADJUSTMENT_NOTE = "Updated from c.2022 to 2026 prices using the RBI All-India House Price Index (2022-23 = 100; Q4 2025-26 = 115.9)"
+MODEL_VERSION = "2.1"
+TIME_ADJUSTMENT_NOTE = ("Updated from c.2022 to 2026 prices using the RBI All-India House Price Index (2022-23 = 100; "
+                        "Q4 2025-26 = 115.9), adjusted for each suburb's own price trend measured from repeat listings")
 
 
 def scale_features(X, proj_n, proj_mad):
@@ -44,6 +45,36 @@ def metrics(pred, actual):
             "within_20pct": round(float((ape <= 0.20).mean() * 100), 1)}
 
 
+def update_growth_only():
+    """Recompute the per-suburb price trend and save it, without retraining the model."""
+    s1 = clean(pd.read_csv(RAW))
+    s1 = s1.drop_duplicates(subset=["project", "region", "bhk", "area", "price_inr"]).reset_index(drop=True)
+    s2 = clean_source2(pd.read_csv(RAW2))
+    s2 = s2.drop_duplicates(subset=["project", "region", "bhk", "area", "price_inr"]).reset_index(drop=True)
+    growth, pairs, level = region_growth(s1, s2)
+    meta = json.loads((ARTIFACTS / "meta.json").read_text())
+    meta.update(region_growth=growth, region_growth_pairs=pairs, region_growth_level=level,
+                model_version=MODEL_VERSION, time_adjustment_note=TIME_ADJUSTMENT_NOTE)
+    (ARTIFACTS / "meta.json").write_text(json.dumps(meta, indent=1))
+    write_growth_report(growth, pairs, level)
+    print(f"{len(growth)} suburbs; {sum(pairs.values())} repeat-listing pairs; overall change {level}")
+
+
+def write_growth_report(growth, pairs, level):
+    g = pd.DataFrame({"factor": growth, "pairs": pairs}).sort_values("factor")
+    big = g[g.pairs >= 20]
+    lines = ["# Local price trend per suburb (repeat listings)", "",
+             f"{int(g.pairs.sum()):,} repeat pairs: the same project and BHK listed in both datasets. "
+             f"Across Mumbai the same flats were listed {(level - 1) * 100:.1f}% higher in the second dataset. "
+             f"Each suburb's change is shrunk towards that average (half weight at {20} pairs) and shown relative to it.", "",
+             "| Suburb | Repeat pairs | Trend vs Mumbai |", "|---|---|---|"]
+    for r, x in pd.concat([big.head(10), big.tail(10)]).iterrows():
+        lines.append(f"| {r} | {int(x.pairs)} | {(x.factor - 1) * 100:+.1f}% |")
+    lines += ["", "Slowest and fastest 10 suburbs with at least 20 pairs. The app multiplies each valuation by its suburb's "
+              "factor on top of the RBI House Price Index update."]
+    (ROOT / "reports" / "growth.md").write_text("\n".join(lines) + "\n")
+
+
 def main():
     raw = pd.read_csv(RAW)
     s1 = clean(raw)
@@ -53,6 +84,7 @@ def main():
     s2 = clean_source2(pd.read_csv(RAW2), rep2)
     s2 = s2.drop_duplicates(subset=["project", "region", "bhk", "area", "price_inr"]).reset_index(drop=True)
     rep2["after_repost_dedupe"] = len(s2)
+    growth, growth_pairs, growth_level = region_growth(s1, s2)
     df, level = combine(s1, s2, rep2)
     print("source 2 cleaning:", rep2)
     df = add_features(df)
@@ -214,6 +246,7 @@ def main():
         "by_source": by_source, "source2_cleaning": rep2, "source2_price_level": level,
         "share_precise_location": round(float(df.loc_precise.mean() * 100), 1),
         "n_by_source": df.source.value_counts().to_dict(),
+        "region_growth": growth, "region_growth_pairs": growth_pairs, "region_growth_level": growth_level,
     }
     (ARTIFACTS / "meta.json").write_text(json.dumps(meta, indent=1))
     write_report(meta)
@@ -272,4 +305,4 @@ def write_report(meta):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(update_growth_only() if "--growth-only" in sys.argv else main())

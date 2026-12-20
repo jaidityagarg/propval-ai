@@ -124,3 +124,29 @@ def combine(src1: pd.DataFrame, src2: pd.DataFrame, report=None):
     out = pd.concat([a, b], ignore_index=True).drop(columns=["k"])
     report["combined_rows"] = len(out)
     return out, level
+
+
+GROWTH_SHRINK = 20  # pairs needed before a suburb's own trend gets half the weight
+
+
+def region_growth(src1: pd.DataFrame, src2: pd.DataFrame, shrink=GROWTH_SHRINK):
+    """Local price trend per suburb from repeat listings (a simple repeat-sales index).
+
+    The same project and BHK listed in both sources (about 2022, then about 2023-24) gives a
+    price change for that suburb. Each suburb's median change is shrunk towards the all-Mumbai
+    change (suburbs with few pairs stay close to average), then expressed relative to it, so
+    1.05 means the suburb's prices rose about 5% more than Mumbai overall.
+    Returns (dict region -> factor, dict region -> number of pairs, overall level).
+    """
+    a, b = src1.copy(), src2.copy()
+    a["k"], b["k"] = a.project.map(project_key), b.project.map(project_key)
+    ga = a.groupby(["k", "region", "bhk"]).psf.median().rename("p1")
+    gb = b.groupby(["k", "region", "bhk"]).psf.median().rename("p2")
+    j = pd.concat([ga, gb], axis=1, join="inner").reset_index()
+    j["lr"] = np.log(j.p2 / j.p1)
+    overall = float(j.lr.median())
+    g = j.groupby("region").lr.agg(["median", "count"])
+    shrunk = (g["count"] * g["median"] + shrink * overall) / (g["count"] + shrink)
+    factor = np.exp(shrunk - overall)
+    return ({r: round(float(f), 4) for r, f in factor.items()},
+            {r: int(n) for r, n in g["count"].items()}, round(float(np.exp(overall)), 4))

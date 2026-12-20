@@ -221,8 +221,16 @@ class ValuationEngine:
             - (cand.project.str.lower() == (subject.get("project") or "").strip().lower()) * 3.0
         )
         top = cand.nsmallest(k, "score").copy()
-        top["adjusted_value"] = top.psf * subject["area"] * self.meta.get("time_adjustment", 1.0)
+        top["adjusted_value"] = top.psf * subject["area"] * self.time_factor(subject["region"])
         return top, len(same)
+
+    def local_trend(self, region):
+        """Suburb's own price trend relative to Mumbai (1.0 if unknown)."""
+        return float(self.meta.get("region_growth", {}).get(region, 1.0))
+
+    def time_factor(self, region):
+        """RBI House Price Index update times the suburb's own trend."""
+        return self.meta.get("time_adjustment", 1.0) * self.local_trend(region)
 
     # ---------- main valuation ----------
     def project_location(self, region, project):
@@ -286,7 +294,8 @@ class ValuationEngine:
         if region_n < 50:
             warnings.append(f"Only {region_n} listings in {subject['region']}; local evidence is thin.")
 
-        time_adj = m.get("time_adjustment", 1.0)
+        local = self.local_trend(subject["region"])
+        time_adj = m.get("time_adjustment", 1.0) * local
         point = math.exp(log_psf) * subject["area"] * time_adj
         low = math.exp(log_psf - h80) * subject["area"] * time_adj
         high = math.exp(log_psf + h80) * subject["area"] * time_adj
@@ -310,6 +319,9 @@ class ValuationEngine:
             val = float(sum(contrib[i] for i in idx))
             effects.append((label, (math.exp(val) - 1) * 100))
         effects.sort(key=lambda t: -abs(t[1]))
+        if abs(local - 1) >= 0.005:
+            effects.append((f"Local price trend since 2022 ({subject['region']} vs Mumbai)", (local - 1) * 100))
+            effects.sort(key=lambda t: -abs(t[1]))
         if tier_key == "with_project_comps":
             effects.insert(0, (f"Other listings in the same project ({n_same_project})",
                                (math.exp(log_psf - log_psf_model) - 1) * 100))
@@ -320,7 +332,7 @@ class ValuationEngine:
             "light": light, "tier": tier_key, "warnings": warnings,
             "baseline_psf": math.exp(base) * time_adj,
             "effects": effects, "comps": comps, "n_same_project": n_same_project,
-            "accuracy": m["traffic_lights"][light],
+            "accuracy": m["traffic_lights"][light], "local_trend": local,
         }
 
     # ---------- lending view ----------
